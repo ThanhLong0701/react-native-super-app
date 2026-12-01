@@ -1,0 +1,13 @@
+procs:
+  Host:
+    shell: pnpm --filter host start --platform ios
+    stop: SIGKILL
+  Auth:
+    shell: pnpm --filter auth start --platform ios
+    stop: SIGKILL
+  Transfer:
+    shell: pnpm --filter transfer start --platform ios
+    stop: SIGKILL
+  Profile:
+    shell: pnpm --filter profile start --platform ios
+    stop: SIGKILL

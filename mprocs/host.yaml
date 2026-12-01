@@ -1,0 +1,13 @@
+procs:
+  Host:
+    shell: pnpm --filter host start
+    stop: SIGKILL
+  Auth:
+    shell: pnpm --filter auth start
+    stop: SIGKILL
+  Transfer:
+    shell: pnpm --filter transfer start
+    stop: SIGKILL
+  Profile:
+    shell: pnpm --filter profile start
+    stop: SIGKILL
