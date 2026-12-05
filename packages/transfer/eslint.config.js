@@ -3,8 +3,12 @@ const reactNativeConfigWithoutFlow = reactNativeConfig.filter(
   config => !config.plugins?.['ft-flow'],
 );
 
+// Architecture rules: a mini app only talks to the outside through the bridge.
+const miniAppRules = require('../sdk/lib/eslintMiniApp');
+
 module.exports = [
   ...reactNativeConfigWithoutFlow,
+  miniAppRules,
   {
     files: ['**/*.{ts,tsx}'],
     rules: {

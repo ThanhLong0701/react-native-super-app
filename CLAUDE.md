@@ -43,13 +43,13 @@ This is a **React Native Banking Super App** (Vietnamese UI, VND, no API — all
 
 ### Workspace packages
 
-| Package             | Role                                                                                                                   |
-| ------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `packages/host`     | Native shell — owns the native binary, all native deps, the Dashboard screen, top-level stack, MF remotes              |
-| `packages/auth`     | Auth mini app — exposes `AuthProvider`, `SignInScreen` (demo account `demo` / `123456`)                                |
-| `packages/sdk`      | Shared singleton — `bankStore`, `useBankStore`, `AuthContext`, `useAuth`, formatters, types, `getSharedDependencies()` |
-| `packages/transfer` | Transfer mini app — transfer form → success receipt                                                                    |
-| `packages/profile`  | Profile mini app — user/account info, sign out                                                                         |
+| Package             | Role                                                                                                                          |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `packages/host`     | Native shell — owns the native binary, all native deps, the Dashboard screen, top-level stack, MF remotes                     |
+| `packages/auth`     | Auth mini app — exposes `AuthProvider`, `SignInScreen` (demo account `demo` / `123456`)                                       |
+| `packages/sdk`      | Shared singleton — bridge catalog + `useBridge`/`useBridgeQuery`, `AuthContext`, formatters, types, `getSharedDependencies()` |
+| `packages/transfer` | Transfer mini app — transfer form → host review screen → result                                                               |
+| `packages/profile`  | Profile mini app — user/account info, sign out                                                                                |
 
 ### Module Federation pattern
 
@@ -61,20 +61,9 @@ This is a **React Native Banking Super App** (Vietnamese UI, VND, no API — all
 
 ### How host loads a mini app
 
-```tsx
-// In host — lazy load a remote module via React.lazy + Suspense
-const TransferApp = React.lazy(() =>
-  randomDelay().then(() => import('transfer/App')),
-);
+Mini apps are declared in `host/src/miniapps/registry.ts` (title, route, `load: () => import('transfer/App')`, granted capabilities). The Dashboard opens one via `openMiniApp(id, navigate)` (`launcher.ts`), which refreshes the kill switch first. `MiniAppHost.tsx` mounts it: creates a handle, binds the broker to it, and renders `ErrorBoundary` + `Suspense` + `BridgeProvider` around the lazy remote.
 
-<ErrorBoundary name="Chuyển tiền">
-  <React.Suspense fallback={<Placeholder label="Đang tải Chuyển tiền..." />}>
-    <TransferApp />
-  </React.Suspense>
-</ErrorBoundary>;
-```
-
-The `randomDelay()` (250–350ms) is intentional for demo purposes — it makes the loading state visible. Remove it for production.
+The `randomDelay()` (250–350ms) in `registry.ts` is intentional for demo purposes — it makes the loading state visible. Remove it for production.
 
 ### Native dependencies
 
@@ -88,24 +77,28 @@ The `randomDelay()` (250–350ms) is intentional for demo purposes — it makes 
 
 ### Navigation
 
-Host `MainNavigator` is a native stack: `Dashboard` (host screen) → `Transfer` / `Profile` (remote mini apps). The host stack owns the header and back button for each remote; each mini app's own stack sets `headerShown: false`. From inside a mini app, `navigation.getParent()` is the host stack (used by the Transfer success screen to go back to the Dashboard).
+Host `MainNavigator` is a native stack: `Dashboard` (host screen) → `Transfer` / `Profile` (remote mini apps), plus `TransferReview` (host-owned modal confirmation screen). The host stack owns the header and back button for each remote; each mini app's own stack sets `headerShown: false`. Mini apps go back to the Dashboard via `bridge.navigation.goHome()`, not `navigation.getParent()`. Host services navigate through `navigationRef` (`host/src/navigation/navigationRef.ts`).
 
 ### SDK exports
 
 `packages/sdk` is a shared singleton federated across all mini apps. It exports:
 
-- `bankStore` — in-memory store (`getState`, `subscribe`, `transfer()`, `reset()`) with user, balance, transactions, contacts. Mock data in `src/store/mockData.ts`. Not persisted — resets on app restart and on sign out
-- `useBankStore(selector)` — `useSyncExternalStore` hook over `bankStore`
-- `AuthContext` / `useAuth()` — `signIn(username, password)`, `signOut()`. Lives in sdk (not auth) so every mini app reads the same context instance that auth's `AuthProvider` provides
+- Bridge (`src/bridge/`): `catalog` (every method a mini app may call, with its capability and read/write kind; types in `BridgeMethods`), `createBridge`, `BridgeProvider`, `useBridge()`, `useBridgeQuery(method)`, `BridgeError` / `isBridgeError`, `createMockBridge()` for standalone runs. There is deliberately no `confirm*` method
+- `AuthContext` / `useAuth()` — `signIn(username, password)`, `signOut()`. Lives in sdk (not auth) so host and auth share one context instance. Mini apps must not use it (lint) — they call `bridge.session.signOut()`
+- `lib/eslintMiniApp.js` — ESLint rules every mini app loads (no imports of host/mock-backend/other mini apps, no `fetch`, `NativeModules`, AsyncStorage, `useAuth`)
 - `formatVND`, `formatAmountInput`, `parseAmountInput`, `formatDateTime`, `colors`, and types (`Transaction`, `Contact`, `BankUser`, ...)
 
 ### Cross mini app communication
 
-Mini apps never import each other. Shared state and contracts go in `sdk` (singleton): Transfer calls `bankStore.transfer()`, and the host Dashboard and Profile re-render via `useBankStore`. Anything that must be a single instance (context, store, client) must live in `sdk` or be exposed by a remote — a copy bundled into a mini app would be a different instance.
+Mini apps never import each other and never read host data directly. They call `bridge.*` methods from the catalog; the host's broker (`host/src/bridge/broker.ts`) checks every call — handle active, session generation, kill switch, write needs a fresh kill switch config, capability from the registry, strict input validation — then runs the handler (`handlers.ts`). Errors reaching a mini app are catalog codes only.
+
+Transfers: Transfer calls `transfer.createDraft` then `transfer.requestReview({draftId})`. The host `TransactionCoordinator` (`host/src/transactions/`) opens `ReviewScreen` with the backend snapshot, takes the OTP (demo `123456`), confirms with an idempotency key, never resends on timeout (looks the attempt up instead), and resolves the mini app's promise with a filtered `TransferOutcome`. The workflow continues even if the mini app unmounts.
+
+Data: the in-memory backend is `host/src/mock-backend` (only host imports it). Host screens read it via `useAccount(selector)` (`host/src/state/accountStore.ts`); mini apps read via `useBridgeQuery`, which refetches when the backend notifies a change. Anything that must be a single instance (context, client) must live in `sdk` or be exposed by a remote — a copy bundled into a mini app would be a different instance.
 
 ### Auth flow
 
-`AuthProvider` (from `auth` remote) uses a render-prop pattern — it calls `children` with `{ isLoading, isSignout }`. Host's `App.tsx` gates the navigation container behind auth state. Initial state is `isLoading: true` to prevent an unauthenticated shell flash before token restore completes. A fake token is stored in AsyncStorage via `AuthService`. `signOut` also calls `bankStore.reset()`.
+`AuthProvider` (from `auth` remote) uses a render-prop pattern — it calls `children` with `{ isLoading, isSignout }`. Host's `App.tsx` gates the navigation container behind auth state. Initial state is `isLoading: true` to prevent an unauthenticated shell flash before token restore completes. A fake token is stored in AsyncStorage via `AuthService`. On sign-out, host's `SessionWatcher` (`App.tsx`) bumps the session generation (old handles stop working), cancels unsubmitted transactions and resets the mock backend.
 
 ### Dev server ports
 
@@ -118,7 +111,9 @@ Mini apps never import each other. Shared state and contracts go in `sdk` (singl
 
 ### Mocks for standalone development
 
-`auth/mocks/` holds stubs for auth's federated modules (used by host's Jest setup). `profile/mocks/AuthContext.ts` provides a fake `AuthContext` value for Profile's standalone `App.tsx`.
+`auth/mocks/` holds stubs for auth's federated modules (used by host's Jest setup). Transfer's and Profile's standalone `App.tsx` wrap the navigator in `BridgeProvider` with `createMockBridge()` from sdk.
+
+In `__DEV__`, the Dashboard shows a "Demo controls" panel (`host/src/components/DevPanel.tsx`) to change the Transfer kill switch and simulate confirm timeouts.
 
 ### Rspack / Re.Pack config
 
@@ -132,4 +127,6 @@ Host has a Jest test suite (`pnpm --filter host test`). Key mocks in `packages/h
 - `react-native-bootsplash` — mocked
 - `@callstack/repack/client` — mocked with `auth`, `transfer`, `profile` container stubs
 
-Tests: `src/__tests__/App-test.tsx` (smoke) and `src/__tests__/Dashboard-test.tsx` (`bankStore` + Dashboard navigation/re-render).
+`jest.setup.js` also sets the mock backend latency to 0 (timers are faked globally). `src/testing/flush.ts` flushes pending promises.
+
+Tests in `src/__tests__/`: `App-test.tsx` (smoke), `Dashboard-test.tsx` (launcher, kill switch, re-render), `broker-test.ts` (catalog + every broker check), `coordinator-test.ts` (transaction state machine, timeouts, double tap), `mockBackend-test.ts` (balance edges, idempotency, ABANDONED). Mini apps have no Jest setup yet.

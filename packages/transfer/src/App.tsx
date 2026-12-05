@@ -1,13 +1,19 @@
 import React from 'react';
 import {NavigationContainer} from '@react-navigation/native';
+import {BridgeProvider, createMockBridge} from 'super-app-showcase-sdk';
 import MainNavigator from './navigation/MainNavigator';
 
-// Standalone entry only — inside the host, MainNavigator is rendered directly.
+const mockBridge = createMockBridge();
+
+// Standalone entry only — inside the host, MiniAppHost renders MainNavigator
+// with a BridgeProvider bound to this mini app's handle.
 const App = () => {
   return (
-    <NavigationContainer>
-      <MainNavigator />
-    </NavigationContainer>
+    <BridgeProvider value={mockBridge}>
+      <NavigationContainer>
+        <MainNavigator />
+      </NavigationContainer>
+    </BridgeProvider>
   );
 };
 

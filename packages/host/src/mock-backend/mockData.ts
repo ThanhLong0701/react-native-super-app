@@ -1,4 +1,4 @@
-import type {BankState} from '../types';
+import type {BankState} from './types';
 
 const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;

@@ -1,18 +1,19 @@
 import React from 'react';
 import {NavigationContainer} from '@react-navigation/native';
-import {AuthContext} from 'super-app-showcase-sdk';
+import {BridgeProvider, createMockBridge} from 'super-app-showcase-sdk';
 import MainNavigator from './navigation/MainNavigator';
-import {mockAuthContext} from '../mocks/AuthContext';
 
-// Standalone entry only — inside the host, the real AuthProvider (auth mini
-// app) provides AuthContext and the host renders MainNavigator directly.
+const mockBridge = createMockBridge();
+
+// Standalone entry only — inside the host, MiniAppHost renders MainNavigator
+// with a BridgeProvider bound to this mini app's handle.
 const App = () => {
   return (
-    <AuthContext.Provider value={mockAuthContext}>
+    <BridgeProvider value={mockBridge}>
       <NavigationContainer>
         <MainNavigator />
       </NavigationContainer>
-    </AuthContext.Provider>
+    </BridgeProvider>
   );
 };
 

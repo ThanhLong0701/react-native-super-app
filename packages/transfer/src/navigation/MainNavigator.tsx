@@ -1,13 +1,13 @@
 import React from 'react';
 import {createNativeStackNavigator} from '@react-navigation/native-stack';
 import {colors} from 'super-app-showcase-sdk';
-import type {Transaction} from 'super-app-showcase-sdk';
+import type {TransferOutcome} from 'super-app-showcase-sdk';
 import TransferFormScreen from '../screens/TransferFormScreen';
-import TransferSuccessScreen from '../screens/TransferSuccessScreen';
+import TransferResultScreen from '../screens/TransferResultScreen';
 
 export type TransferStackParamList = {
   TransferForm: undefined;
-  TransferSuccess: {transaction: Transaction};
+  TransferResult: {outcome: TransferOutcome};
 };
 
 const Stack = createNativeStackNavigator<TransferStackParamList>();
@@ -23,8 +23,8 @@ const MainNavigator = () => {
       }}>
       <Stack.Screen name="TransferForm" component={TransferFormScreen} />
       <Stack.Screen
-        name="TransferSuccess"
-        component={TransferSuccessScreen}
+        name="TransferResult"
+        component={TransferResultScreen}
         options={{gestureEnabled: false}}
       />
     </Stack.Navigator>

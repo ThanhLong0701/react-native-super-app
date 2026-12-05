@@ -2,9 +2,12 @@ import React from 'react';
 import {Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
 import type {NativeStackScreenProps} from '@react-navigation/native-stack';
 import {MaterialDesignIcons as Icon} from '@react-native-vector-icons/material-design-icons/static';
-import {formatDateTime, formatVND, useBankStore} from 'super-app-showcase-sdk';
+import {formatDateTime, formatVND} from 'super-app-showcase-sdk';
 import type {Transaction} from 'super-app-showcase-sdk';
+import DevPanel from '../components/DevPanel';
+import {openMiniApp} from '../miniapps/launcher';
 import type {MainStackParamList} from '../navigation/MainNavigator';
+import {useAccount} from '../state/accountStore';
 import {colors} from '../theme';
 
 type Props = NativeStackScreenProps<MainStackParamList, 'Dashboard'>;
@@ -61,11 +64,13 @@ const TransactionRow = ({tx}: {tx: Transaction}) => {
 };
 
 const DashboardScreen = ({navigation}: Props) => {
-  // Read from the SDK's shared store — updates made by the Transfer mini app
-  // show up here immediately.
-  const user = useBankStore(s => s.user);
-  const balance = useBankStore(s => s.balance);
-  const transactions = useBankStore(s => s.transactions);
+  // The host's own view of account data. A transfer confirmed on the host's
+  // review screen updates the backend, and this re-renders.
+  const user = useAccount(s => s.user);
+  const balance = useAccount(s => s.balance);
+  const transactions = useAccount(s => s.transactions);
+  const open = (id: 'transfer' | 'profile') =>
+    openMiniApp(id, route => navigation.navigate(route));
   const [balanceHidden, setBalanceHidden] = React.useState(false);
 
   return (
@@ -98,13 +103,13 @@ const DashboardScreen = ({navigation}: Props) => {
         <ActionButton
           icon="bank-transfer"
           label="Chuyển tiền"
-          onPress={() => navigation.navigate('Transfer')}
+          onPress={() => open('transfer')}
           testID="dashboard-transfer-button"
         />
         <ActionButton
           icon="account-circle-outline"
           label="Hồ sơ"
-          onPress={() => navigation.navigate('Profile')}
+          onPress={() => open('profile')}
           testID="dashboard-profile-button"
         />
       </View>
@@ -119,6 +124,8 @@ const DashboardScreen = ({navigation}: Props) => {
             .map(tx => <TransactionRow key={tx.id} tx={tx} />)
         )}
       </View>
+
+      {__DEV__ ? <DevPanel /> : null}
     </ScrollView>
   );
 };

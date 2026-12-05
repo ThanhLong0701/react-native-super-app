@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -11,23 +12,30 @@ import {
 } from 'react-native';
 import type {NativeStackScreenProps} from '@react-navigation/native-stack';
 import {
-  bankStore,
   colors,
   formatAmountInput,
   formatVND,
   parseAmountInput,
-  useBankStore,
+  useBridge,
+  useBridgeQuery,
 } from 'super-app-showcase-sdk';
 import type {Contact} from 'super-app-showcase-sdk';
 import type {TransferStackParamList} from '../navigation/MainNavigator';
+import {errorMessage} from '../messages';
 
 type Props = NativeStackScreenProps<TransferStackParamList, 'TransferForm'>;
 
 const QUICK_AMOUNTS = [100_000, 500_000, 1_000_000];
 
 const TransferFormScreen = ({navigation}: Props) => {
-  const balance = useBankStore(s => s.balance);
-  const contacts = useBankStore(s => s.contacts);
+  // Everything goes through the bridge: the host checks this mini app's
+  // capabilities on every call and owns the confirmation step.
+  const bridge = useBridge();
+  const summary = useBridgeQuery('account.getSummary');
+  const contactsQuery = useBridgeQuery('contacts.list');
+  const balance = summary.data?.balance;
+  const contacts = contactsQuery.data ?? [];
+  const [submitting, setSubmitting] = React.useState(false);
 
   const [selectedContact, setSelectedContact] = React.useState<Contact | null>(
     null,
@@ -39,7 +47,8 @@ const TransferFormScreen = ({navigation}: Props) => {
   const [error, setError] = React.useState<string | null>(null);
 
   const amount = parseAmountInput(amountText);
-  const canSubmit = accountNumber.trim().length > 0 && amount > 0;
+  const canSubmit =
+    accountNumber.trim().length > 0 && amount > 0 && !submitting;
 
   const selectContact = (contact: Contact) => {
     setSelectedContact(contact);
@@ -58,18 +67,27 @@ const TransferFormScreen = ({navigation}: Props) => {
     setError(null);
   };
 
-  const onSubmit = () => {
-    const result = bankStore.transfer({
-      toAccount: accountNumber,
-      toName: receiverName,
-      amount,
-      note,
-    });
-    if (!result.ok) {
-      setError(result.error);
-      return;
+  // The mini app only prepares the transfer. Review, OTP and confirmation
+  // happen on the host's screen; we get back a filtered outcome.
+  const onSubmit = async () => {
+    setSubmitting(true);
+    setError(null);
+    try {
+      const {draftId} = await bridge.transfer.createDraft({
+        toAccount: accountNumber,
+        toName: receiverName || undefined,
+        amount,
+        note: note || undefined,
+      });
+      const outcome = await bridge.transfer.requestReview({draftId});
+      if (outcome.status !== 'CANCELLED') {
+        navigation.replace('TransferResult', {outcome});
+      }
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setSubmitting(false);
     }
-    navigation.replace('TransferSuccess', {transaction: result.transaction});
   };
 
   return (
@@ -83,7 +101,9 @@ const TransferFormScreen = ({navigation}: Props) => {
         keyboardShouldPersistTaps="handled">
         <View style={styles.balanceCard}>
           <Text style={styles.muted}>Số dư khả dụng</Text>
-          <Text style={styles.balance}>{formatVND(balance)}</Text>
+          <Text style={styles.balance}>
+            {balance === undefined ? '…' : formatVND(balance)}
+          </Text>
         </View>
 
         <Text style={styles.sectionTitle}>Người nhận gần đây</Text>
@@ -183,7 +203,11 @@ const TransferFormScreen = ({navigation}: Props) => {
           ]}
           disabled={!canSubmit}
           onPress={onSubmit}>
-          <Text style={styles.buttonText}>Chuyển tiền</Text>
+          {submitting ? (
+            <ActivityIndicator color={colors.onPrimary} />
+          ) : (
+            <Text style={styles.buttonText}>Tiếp tục</Text>
+          )}
         </Pressable>
       </ScrollView>
     </KeyboardAvoidingView>

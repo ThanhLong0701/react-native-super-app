@@ -1,4 +1,8 @@
 import 'react-native-gesture-handler/jestSetup';
+import {mockBackend} from './src/mock-backend';
+
+// No simulated network latency in tests (timers are faked globally).
+mockBackend.debug.configure({latencyMs: 0});
 
 // react-native-reanimated v4 has no bundled jest mock and its real entry point
 // loads react-native-worklets, which throws outside a native runtime. Mock the

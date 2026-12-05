@@ -1,7 +1,9 @@
 import React from 'react';
+import {Alert} from 'react-native';
 import renderer, {act} from 'react-test-renderer';
-import {bankStore, formatVND} from 'super-app-showcase-sdk';
+import {formatVND} from 'super-app-showcase-sdk';
 import DashboardScreen from '../screens/DashboardScreen';
+import {DEMO_OTP, mockBackend} from '../mock-backend';
 
 const renderDashboard = () => {
   const navigate = jest.fn();
@@ -21,71 +23,60 @@ const renderDashboard = () => {
 const balanceText = (tree: renderer.ReactTestRenderer) =>
   tree.root.findByProps({testID: 'dashboard-balance'}).props.children;
 
+const press = async (tree: renderer.ReactTestRenderer, testID: string) => {
+  await act(async () => {
+    await tree.root.findByProps({testID}).props.onPress();
+  });
+};
+
 beforeEach(() => {
-  act(() => bankStore.reset());
-});
-
-describe('bankStore', () => {
-  it('deducts the balance and prepends a transaction on transfer', () => {
-    const before = bankStore.getState();
-    const result = bankStore.transfer({
-      toAccount: '0071 0012 3456',
-      toName: 'Trần Thị Bình',
-      amount: 500_000,
-      note: 'Test',
-    });
-
-    expect(result.ok).toBe(true);
-    const after = bankStore.getState();
-    expect(after.balance).toBe(before.balance - 500_000);
-    expect(after.transactions[0]).toMatchObject({
-      direction: 'out',
-      amount: 500_000,
-      counterpartyName: 'Trần Thị Bình',
-    });
-  });
-
-  it('rejects transfers above the balance or with invalid input', () => {
-    const {balance} = bankStore.getState();
-    expect(
-      bankStore.transfer({toAccount: '123', toName: '', amount: balance + 1}),
-    ).toEqual({ok: false, error: 'Số dư không đủ'});
-    expect(
-      bankStore.transfer({toAccount: '123', toName: '', amount: 0}).ok,
-    ).toBe(false);
-    expect(
-      bankStore.transfer({toAccount: '  ', toName: '', amount: 1000}).ok,
-    ).toBe(false);
-    expect(bankStore.getState().balance).toBe(balance);
-  });
+  act(() => mockBackend.reset());
+  mockBackend.debug.setKillSwitch('transfer', 'ENABLED');
 });
 
 describe('DashboardScreen', () => {
-  it('navigates to the Transfer and Profile mini apps', () => {
+  it('opens the Transfer and Profile mini apps through the launcher', async () => {
     const {tree, navigate} = renderDashboard();
 
-    act(() => {
-      tree.root
-        .findByProps({testID: 'dashboard-transfer-button'})
-        .props.onPress();
-    });
+    await press(tree, 'dashboard-transfer-button');
     expect(navigate).toHaveBeenLastCalledWith('Transfer');
 
-    act(() => {
-      tree.root
-        .findByProps({testID: 'dashboard-profile-button'})
-        .props.onPress();
-    });
+    await press(tree, 'dashboard-profile-button');
     expect(navigate).toHaveBeenLastCalledWith('Profile');
   });
 
-  it('re-renders the balance when a transfer happens elsewhere', () => {
+  it('does not open a mini app that the kill switch disabled', async () => {
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    mockBackend.debug.setKillSwitch('transfer', 'DISABLED_NEW_LAUNCH');
+    const {tree, navigate} = renderDashboard();
+
+    await press(tree, 'dashboard-transfer-button');
+
+    expect(navigate).not.toHaveBeenCalled();
+    expect(alert).toHaveBeenCalledWith(
+      'Chuyển tiền',
+      expect.stringContaining('bảo trì'),
+    );
+    alert.mockRestore();
+  });
+
+  it('re-renders the balance after a transfer is confirmed', async () => {
     const {tree} = renderDashboard();
-    const initial = bankStore.getState().balance;
+    const initial = mockBackend.getState().balance;
     expect(balanceText(tree)).toBe(formatVND(initial));
 
-    act(() => {
-      bankStore.transfer({toAccount: '123', toName: 'X', amount: 1_000_000});
+    await act(async () => {
+      const {draftId} = await mockBackend.createDraft({
+        toAccount: '123',
+        toName: 'X',
+        amount: 1_000_000,
+      });
+      await mockBackend.confirm({
+        draftId,
+        version: 1,
+        idempotencyKey: 'k1',
+        otp: DEMO_OTP,
+      });
     });
     expect(balanceText(tree)).toBe(formatVND(initial - 1_000_000));
   });

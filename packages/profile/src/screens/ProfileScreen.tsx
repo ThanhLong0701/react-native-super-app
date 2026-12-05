@@ -1,6 +1,18 @@
 import React from 'react';
-import {Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
-import {colors, formatVND, useAuth, useBankStore} from 'super-app-showcase-sdk';
+import {
+  ActivityIndicator,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
+import {
+  colors,
+  formatVND,
+  useBridge,
+  useBridgeQuery,
+} from 'super-app-showcase-sdk';
 
 const InfoRow = ({label, value}: {label: string; value: string}) => (
   <View style={styles.row}>
@@ -17,17 +29,36 @@ const getInitials = (fullName: string) => {
 };
 
 const ProfileScreen = () => {
-  // useAuth comes from the SDK singleton, so this is the same context that the
-  // auth mini app's AuthProvider provides at the root of the host.
-  const {signOut} = useAuth();
-  const user = useBankStore(s => s.user);
-  const balance = useBankStore(s => s.balance);
+  // Account data and sign-out both go through the bridge; the host grants
+  // Profile only `account:read`, `session:signout` and `navigation`.
+  const bridge = useBridge();
+  const summary = useBridgeQuery('account.getSummary');
   const [signingOut, setSigningOut] = React.useState(false);
 
   const onSignOut = async () => {
     setSigningOut(true);
-    await signOut();
+    try {
+      await bridge.session.signOut();
+    } catch {
+      // Signing out unmounts this mini app and revokes its handle, so the
+      // pending call is rejected — expected.
+    }
   };
+
+  if (!summary.data) {
+    return (
+      <View style={styles.center}>
+        {summary.status === 'error' ? (
+          <Text style={styles.muted}>Không tải được thông tin tài khoản</Text>
+        ) : (
+          <ActivityIndicator size="large" color={colors.primary} />
+        )}
+      </View>
+    );
+  }
+
+  const user = summary.data;
+  const balance = summary.data.balance;
 
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.content}>
@@ -69,6 +100,12 @@ const ProfileScreen = () => {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
+    backgroundColor: colors.background,
+  },
+  center: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
     backgroundColor: colors.background,
   },
   content: {

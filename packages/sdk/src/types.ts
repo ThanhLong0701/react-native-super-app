@@ -25,23 +25,6 @@ export interface Transaction {
   createdAt: number;
 }
 
-export interface BankState {
-  user: BankUser;
-  balance: number;
-  transactions: Transaction[];
-  contacts: Contact[];
-}
-
-export interface TransferInput {
-  toAccount: string;
-  toName: string;
-  amount: number;
-  note?: string;
-}
-
-export type TransferResult =
-  {ok: true; transaction: Transaction} | {ok: false; error: string};
-
 export type SignInResult = {ok: true} | {ok: false; error: string};
 
 export interface AuthContextValue {

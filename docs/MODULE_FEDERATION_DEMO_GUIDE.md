@@ -2,7 +2,7 @@
 
 > Re.Pack và Module Federation mang kiến trúc micro-frontend của web sang mobile như thế nào, và vì sao các team làm sản phẩm tài chính nên quan tâm.
 
-Tài liệu này dùng để **trình bày demo** cho khách hàng hoặc nội bộ, và làm **tài liệu đầu vào cho business case**. Hướng dẫn cài đặt chi tiết và mô tả từng package nằm trong [README](../README.md).
+Tài liệu này dùng để **trình bày demo** cho khách hàng hoặc nội bộ, và làm **tài liệu đầu vào cho business case**. Hướng dẫn cài đặt chi tiết và mô tả từng package nằm trong [README](../README.md). Quy tắc kiến trúc, phân lớp và lộ trình lên production nằm trong [ARCHITECTURE_GUIDELINES.md](./ARCHITECTURE_GUIDELINES.md).
 
 ---
 
@@ -49,7 +49,7 @@ flowchart LR
   subgraph HostBox["Host app (native)"]
     direction TB
     Host["host · port 8081<br/>Native shell<br/>Auth gate + Trang chủ"]
-    SDK["sdk (singleton)<br/>bankStore · AuthContext<br/>format · types"]
+    SDK["sdk (singleton)<br/>bridge catalog · AuthContext<br/>format · types"]
   end
 
   Auth["auth · port 9003<br/>AuthProvider<br/>SignInScreen"]
@@ -63,19 +63,19 @@ flowchart LR
 
 ### Các package
 
-| Package             | Vai trò                                                                                                         |
-| ------------------- | --------------------------------------------------------------------------------------------------------------- |
-| `packages/host`     | Native shell: sở hữu binary, toàn bộ native dependency, navigation cấp cao nhất, màn Trang chủ, khai báo remote |
-| `packages/auth`     | Mini app Đăng nhập: expose `AuthProvider` và `SignInScreen`                                                     |
-| `packages/transfer` | Mini app Chuyển tiền: form chuyển tiền và màn biên nhận                                                         |
-| `packages/profile`  | Mini app Hồ sơ: thông tin người dùng, đăng xuất                                                                 |
-| `packages/sdk`      | Thư viện dùng chung (singleton): `bankStore`, `AuthContext`, các hàm format, types, `getSharedDependencies`     |
+| Package             | Vai trò                                                                                                          |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `packages/host`     | Native shell: sở hữu binary, toàn bộ native dependency, navigation cấp cao nhất, màn Trang chủ, khai báo remote  |
+| `packages/auth`     | Mini app Đăng nhập: expose `AuthProvider` và `SignInScreen`                                                      |
+| `packages/transfer` | Mini app Chuyển tiền: form chuyển tiền và màn biên nhận                                                          |
+| `packages/profile`  | Mini app Hồ sơ: thông tin người dùng, đăng xuất                                                                  |
+| `packages/sdk`      | Thư viện dùng chung (singleton): catalog + bridge, `AuthContext`, các hàm format, types, `getSharedDependencies` |
 
 ### Các quyết định thiết kế chính
 
 **Toàn bộ native dependency nằm trong `host`.** Mini app dùng chúng dưới dạng shared singleton của Module Federation. Nhờ vậy không có native module bị trùng, không có lỗi khởi tạo hai lần, và bundle của mini app không chứa native code.
 
-**`sdk` là shared singleton.** `bankStore` và `AuthContext` là **cùng một object trong bộ nhớ** đối với host và mọi mini app. Transfer trừ tiền thì Trang chủ và Hồ sơ thấy ngay. Profile gọi `signOut` thì gọi đúng vào `AuthProvider` của auth.
+**Mini app hỏi, host kiểm quyền rồi làm.** Mini app chỉ gọi các method có trong catalog của `sdk` (`bridge.transfer.createDraft(...)`). Host kiểm từng lời gọi rồi mới thực hiện. Riêng bước xác nhận chuyển tiền thì host tự hiện màn xác nhận; mini app chỉ nhận kết quả cuối. Chi tiết ở [ARCHITECTURE_GUIDELINES.md](./ARCHITECTURE_GUIDELINES.md).
 
 **Deploy độc lập là thật.** Mỗi mini app có rspack config, dev server và output bundle riêng. Cập nhật màn Chuyển tiền chỉ là một lần deploy lên CDN: không cần store duyệt, không cần phát hành lại host.
 
@@ -122,71 +122,57 @@ new Repack.plugins.ModuleFederationPluginV2({
 
 ### Host tải một mini app
 
-```tsx
-// packages/host/src/navigation/MainNavigator.tsx
-const TransferApp = React.lazy(() =>
-  randomDelay().then(() => import('transfer/App')),
-);
-
-const TransferScreen = () => (
-  <ErrorBoundary name="Chuyển tiền">
-    <React.Suspense fallback={<Placeholder label="Đang tải Chuyển tiền..." />}>
-      <TransferApp />
-    </React.Suspense>
-  </ErrorBoundary>
-);
+```ts
+// packages/host/src/miniapps/registry.ts (rút gọn)
+export const registry = {
+  transfer: {
+    title: 'Chuyển tiền',
+    route: 'Transfer',
+    capabilities: [
+      'account:read',
+      'contacts:read',
+      'transfer:write',
+      'navigation',
+    ],
+    load: () => randomDelay().then(() => import('transfer/App')),
+  },
+  // profile: ...
+};
 ```
 
-- `React.lazy` kết hợp `Suspense` cho sẵn code splitting và trạng thái loading.
-- `ErrorBoundary` đảm bảo rằng nếu một mini app không tải được, chỉ màn hình đó báo lỗi, phần còn lại của app vẫn chạy.
+- Trên Trang chủ, nút "Chuyển tiền" gọi `openMiniApp('transfer', ...)`. Hàm này kiểm kill switch rồi mới điều hướng. Dashboard không biết gì về code của mini app.
+- `MiniAppHost` mount mini app bằng `React.lazy` + `Suspense` (code splitting và trạng thái loading), bọc trong `ErrorBoundary`: nếu một mini app không tải được, chỉ màn đó báo lỗi, phần còn lại của app vẫn chạy.
 - `randomDelay()` được thêm để màn loading hiện rõ khi demo. Khi lên production cần bỏ đi.
-
-Trên Trang chủ, nút "Chuyển tiền" chỉ gọi `navigation.navigate('Transfer')`. Dashboard không biết gì về code của mini app.
 
 ---
 
-## Một store, nhiều nơi dùng
+## Mini app hỏi, host kiểm quyền rồi làm
 
-Đây là điểm demo quan trọng nhất về **giao tiếp giữa các mini app**.
+Đây là điểm demo quan trọng nhất về **giao tiếp giữa mini app và host**.
 
-```ts
-// packages/sdk/src/store/bankStore.ts
-let state: BankState = createInitialBankState();
-const listeners = new Set<() => void>();
+```tsx
+// packages/transfer/src/screens/TransferFormScreen.tsx (rút gọn)
+const bridge = useBridge();
 
-export const bankStore = {
-  getState: () => state,
-  subscribe: listener => {
-    listeners.add(listener);
-    return () => listeners.delete(listener);
-  },
-  transfer: ({toAccount, toName, amount, note}) => {
-    /* kiểm tra, trừ số dư, thêm giao dịch, báo cho listeners */
-  },
-  reset: () => {
-    /* trả về dữ liệu mẫu */
-  },
-};
-
-export function useBankStore<T>(selector: (s: BankState) => T): T {
-  return useSyncExternalStore(bankStore.subscribe, () =>
-    selector(bankStore.getState()),
-  );
-}
+const {draftId} = await bridge.transfer.createDraft({toAccount, amount, note});
+const outcome = await bridge.transfer.requestReview({draftId});
+// outcome.status: 'COMPLETED' | 'PENDING' | 'FAILED' | 'CANCELLED'
 ```
 
-`sdk` được khai báo là shared singleton trong cấu hình Module Federation. Vì vậy biến `state` ở trên **chỉ tồn tại một lần** trong cả app, bất kể mini app nào truy cập nó:
+- **Mỗi lời gọi là một method trong catalog** (`packages/sdk/src/bridge/catalog.ts`), có kiểu rõ ràng. Method không có trong catalog thì không tồn tại trên `bridge`.
+- **Host kiểm từng lời gọi:** mini app có capability đó không, kill switch có đang tắt nó không, phiên đăng nhập còn đúng không, input có đúng không. Không qua được thì mini app nhận một mã lỗi, không nhận dữ liệu.
+- **Không có method `confirm`.** `requestReview` mở màn xác nhận của host, hiển thị dữ liệu do backend trả về và hỏi OTP. Mini app chỉ nhận kết quả cuối để hiện màn kết thúc của nó.
 
-| Nơi dùng                       | Cách dùng                                                           |
-| ------------------------------ | ------------------------------------------------------------------- |
-| Transfer (mini app)            | `bankStore.transfer({...})` để trừ tiền và thêm giao dịch           |
-| Trang chủ (host)               | `useBankStore(s => s.balance)`, `useBankStore(s => s.transactions)` |
-| Hồ sơ (mini app)               | `useBankStore(s => s.user)`, `useBankStore(s => s.balance)`         |
-| Auth (mini app), khi đăng xuất | `bankStore.reset()`                                                 |
+| Nơi dùng            | Cách dùng                                                                 |
+| ------------------- | ------------------------------------------------------------------------- |
+| Transfer (mini app) | `bridge.transfer.createDraft` → `bridge.transfer.requestReview`           |
+| Hồ sơ (mini app)    | `useBridgeQuery('account.getSummary')`, `bridge.session.signOut()`        |
+| Trang chủ (host)    | `useAccount(s => s.balance)`, đọc thẳng từ backend giả của host           |
+| Màn xác nhận (host) | Hiển thị snapshot từ backend, nhận OTP, gửi xác nhận, tra cứu khi timeout |
 
-`AuthContext` cũng nằm trong `sdk` theo cùng lý do. Nếu nó nằm trong auth và Profile tự bundle một bản copy, Profile sẽ nhận được **một context khác**. Khi đó `signOut()` sẽ không làm gì, và React không báo lỗi.
+`sdk` vẫn là shared singleton trong cấu hình Module Federation, nên `BridgeProvider` và `AuthContext` là **cùng một object** với host và mọi mini app. Nếu một mini app tự bundle bản copy của chúng, nó sẽ nhận một context khác, và React không báo lỗi.
 
-Với app thật, cùng một pattern này áp dụng cho API client, cache dữ liệu (ví dụ một `QueryClient` dùng chung), token đăng nhập và event bus. Nhờ vậy dữ liệu nhất quán giữa các màn hình, và không phải gọi API trùng lặp.
+Lưu ý: host và mini app chạy chung một runtime JS, nên lớp kiểm quyền này chặn được lỗi lập trình chứ không chặn được bundle bị sửa có chủ đích. Chốt an toàn thật là màn xác nhận native và backend (xem [ARCHITECTURE_GUIDELINES.md](./ARCHITECTURE_GUIDELINES.md)).
 
 ---
 
@@ -194,13 +180,14 @@ Với app thật, cùng một pattern này áp dụng cho API client, cache dữ
 
 ### 1. Selector + `useSyncExternalStore`
 
-Mỗi component chỉ đăng ký **đúng phần state nó cần**, thông qua selector:
+Màn của host đăng ký **đúng phần state nó cần** qua selector. Mini app đọc qua bridge và tự gọi lại khi host báo dữ liệu đổi:
 
 ```tsx
-const balance = useBankStore(s => s.balance);
+const balance = useAccount(s => s.balance); // màn của host
+const summary = useBridgeQuery('account.getSummary'); // trong mini app
 ```
 
-Component chỉ re-render khi giá trị mà selector trả về thay đổi. `useSyncExternalStore` là API chính thức của React để đọc store bên ngoài React, an toàn với concurrent rendering và không bị "tearing" (các component đọc ra những giá trị khác nhau trong cùng một lần render).
+Với `useAccount`, component chỉ re-render khi giá trị mà selector trả về thay đổi. `useSyncExternalStore` là API chính thức của React để đọc store bên ngoài React, an toàn với concurrent rendering và không bị "tearing" (các component đọc ra những giá trị khác nhau trong cùng một lần render).
 
 ### 2. Chỉ tải khi cần
 
@@ -244,7 +231,7 @@ pnpm run:host:ios  # Terminal 2: hoặc run:host:android
 
 **Bước 2: Trang chủ của host**
 
-> "Trang chủ thuộc host. Số dư và giao dịch đọc từ store dùng chung trong `sdk`."
+> "Trang chủ thuộc host. Số dư và giao dịch do host đọc từ backend (ở demo là backend giả trong bộ nhớ). Mini app không đọc thẳng dữ liệu này."
 
 Chỉ ra số dư, 2 nút **Chuyển tiền** và **Hồ sơ**, và danh sách giao dịch gần đây.
 
@@ -256,16 +243,26 @@ Bấm **Chuyển tiền**. Có thể bật thêm tab Network hoặc log của mp
 
 **Bước 4: Luồng chuyển tiền**
 
-> "Toàn bộ màn hình này, gồm form, kiểm tra số dư và màn biên nhận, thuộc về team Chuyển tiền. Họ phát triển và deploy độc lập với host."
+> "Form nhập thuộc team Chuyển tiền và được deploy độc lập. Nhưng mini app không tự trừ tiền được: nó chỉ tạo yêu cầu, còn màn xác nhận là của host."
 
-- Chọn một người nhận, bấm chọn nhanh 500.000 ₫, rồi bấm **Chuyển tiền**.
-- Thử nhập số tiền lớn hơn số dư để thấy lỗi "Số dư không đủ".
+- Chọn một người nhận, bấm chọn nhanh 500.000 ₫, rồi bấm **Tiếp tục**.
+- Màn **Xác nhận giao dịch** của host hiện lên, ghi "Yêu cầu từ mini app: Chuyển tiền". Tên người nhận do backend tra cứu.
+- Nhập OTP `123456` rồi bấm **Xác nhận**. Mini app hiện màn kết quả.
+- Thử nhập số tiền lớn hơn số dư để thấy lỗi "Số dư không đủ". Thử nhập sai OTP để thấy host đếm số lần còn lại.
 
-**Bước 5: Dữ liệu dùng chung giữa các mini app**
+**Bước 5: Dữ liệu cập nhật ở mọi nơi**
 
-> "Bấm Về trang chủ: số dư đã giảm và giao dịch mới nằm đầu danh sách. Transfer và host là hai bundle khác nhau, nhưng dùng chung một instance của `bankStore` nhờ Module Federation singleton."
+> "Bấm Về trang chủ: số dư đã giảm và giao dịch mới nằm đầu danh sách. Backend báo dữ liệu đổi, Trang chủ và mọi mini app đang mở tự đọc lại."
 
 Mở tiếp **Hồ sơ** để thấy số dư mới cũng được cập nhật ở đây.
+
+**Bước 5b: Kill switch và timeout (bảng Demo controls cuối Trang chủ)**
+
+> "Nếu mini app Chuyển tiền có sự cố, ngân hàng tắt được nó từ xa mà không cần phát hành app."
+
+- Chọn **Bảo trì**, rồi bấm Chuyển tiền: host chặn mở mới.
+- Chọn **Bật**, bấm **Thu hồi sau 10 giây**, rồi mở Chuyển tiền: khoảng 10–15 giây sau mini app bị đóng và app quay về Trang chủ.
+- Chọn **Timeout sau commit**, rồi chuyển tiền: host không gửi lại lệnh mà tra cứu kết quả, nên tiền chỉ bị trừ một lần.
 
 **Bước 6: Cô lập lỗi**
 
@@ -280,7 +277,7 @@ Mở tiếp **Hồ sơ** để thấy số dư mới cũng được cập nhật
 
 **Bước 8: Đăng xuất**
 
-> "Nút Đăng xuất nằm trong mini app Hồ sơ, nhưng nó gọi `signOut` của mini app Auth qua `AuthContext` trong `sdk`. Hai mini app không import trực tiếp lẫn nhau."
+> "Nút Đăng xuất nằm trong mini app Hồ sơ. Hồ sơ không gọi thẳng vào Auth mà gọi `bridge.session.signOut()`; host kiểm quyền rồi mới thực hiện. Sau khi đăng xuất, mọi lời gọi còn treo của mini app cũ đều bị từ chối."
 
 Bấm **Đăng xuất**, app quay về màn đăng nhập.
 
@@ -338,7 +335,7 @@ Mỗi mini app có riêng:
 - Dev server (port riêng, process riêng trong mprocs)
 - Pipeline build bundle (`pnpm --filter <app> bundle`)
 - Nhịp phát hành riêng
-- Mock cho các phần phụ thuộc, nằm trong thư mục `mocks/`, ví dụ `profile/mocks/AuthContext.ts` để chạy Hồ sơ mà không cần auth
+- Bridge giả `createMockBridge()` từ `sdk` để chạy mini app mà không cần host
 
 Team Chuyển tiền có thể phát triển, kiểm thử và deploy tính năng của mình mà không phải động vào host hay các mini app khác. Điều kiện là các bên giữ đúng hợp đồng chung đã định nghĩa trong `sdk`.
 

@@ -1,43 +1,15 @@
 import React from 'react';
 import {createNativeStackNavigator} from '@react-navigation/native-stack';
 import DashboardScreen from '../screens/DashboardScreen';
-import ErrorBoundary from '../components/ErrorBoundary';
-import Placeholder from '../components/Placeholder';
+import MiniAppHost from '../miniapps/MiniAppHost';
+import ReviewScreen from '../transactions/ReviewScreen';
 import {colors} from '../theme';
+import type {MainStackParamList} from './navigationRef';
 
-export type MainStackParamList = {
-  Dashboard: undefined;
-  Transfer: undefined;
-  Profile: undefined;
-};
+export type {MainStackParamList} from './navigationRef';
 
-// Intentional for demo purposes — makes the remote loading state visible.
-// Remove for production.
-const randomDelay = () =>
-  new Promise(resolve => setTimeout(resolve, 250 + Math.random() * 100));
-
-const TransferApp = React.lazy(() =>
-  randomDelay().then(() => import('transfer/App')),
-);
-const ProfileApp = React.lazy(() =>
-  randomDelay().then(() => import('profile/App')),
-);
-
-const TransferScreen = () => (
-  <ErrorBoundary name="Chuyển tiền">
-    <React.Suspense fallback={<Placeholder label="Đang tải Chuyển tiền..." />}>
-      <TransferApp />
-    </React.Suspense>
-  </ErrorBoundary>
-);
-
-const ProfileScreen = () => (
-  <ErrorBoundary name="Hồ sơ">
-    <React.Suspense fallback={<Placeholder label="Đang tải Hồ sơ..." />}>
-      <ProfileApp />
-    </React.Suspense>
-  </ErrorBoundary>
-);
+const TransferScreen = () => <MiniAppHost id="transfer" />;
+const ProfileScreen = () => <MiniAppHost id="profile" />;
 
 const Main = createNativeStackNavigator<MainStackParamList>();
 
@@ -66,6 +38,16 @@ const MainNavigator = () => {
         name="Profile"
         component={ProfileScreen}
         options={{title: 'Hồ sơ'}}
+      />
+      {/* Host-owned: the only place a transfer is confirmed. */}
+      <Main.Screen
+        name="TransferReview"
+        component={ReviewScreen}
+        options={{
+          title: 'Xác nhận giao dịch',
+          presentation: 'modal',
+          gestureEnabled: false,
+        }}
       />
     </Main.Navigator>
   );

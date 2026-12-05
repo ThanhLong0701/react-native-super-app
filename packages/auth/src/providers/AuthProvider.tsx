@@ -1,5 +1,5 @@
 import React from 'react';
-import {AuthContext, bankStore} from 'super-app-showcase-sdk';
+import {AuthContext} from 'super-app-showcase-sdk';
 import type {AuthContextValue} from 'super-app-showcase-sdk';
 import AuthService from '../services/AuthService';
 
@@ -67,7 +67,8 @@ const AuthProvider = ({
         try {
           await AuthService.shared.removeCredentials();
         } catch {}
-        bankStore.reset();
+        // The host reacts to isSignout: new session generation, cancelled
+        // pending transactions, fresh demo data.
         dispatch({type: ActionTypes.SIGN_OUT});
       },
     }),
